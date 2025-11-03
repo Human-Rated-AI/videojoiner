@@ -124,19 +124,27 @@ for gemini_file in */Gemini/*; do
         output_file="$base_dir/$name.$ext"
         
         if [[ -f "$sora_file" && ! -f "$output_file" ]]; then
-            gemini_10s="${gemini_file%.*}_10s.mp4"
+            gemini_dur=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$gemini_file")
+            sora_dur=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$sora_file")
+            gemini_dur=$(printf "%.0f" $gemini_dur)
+            sora_dur=$(printf "%.0f" $sora_dur)
+            max_dur=$(echo "if ($gemini_dur > $sora_dur) $gemini_dur else $sora_dur" | bc)
+            gemini_pad=$(echo "$max_dur - $gemini_dur" | bc)
+            sora_pad=$(echo "$max_dur - $sora_dur" | bc)
+            
+            gemini_padded="${gemini_file%.*}_padded.mp4"
             sora_720p="${sora_file%.*}_720p.$ext"
             
-            echo -ne "Extending to 10s: $gemini_file\033[K\r"
-            ffmpeg -i "$gemini_file" -vf "tpad=stop_mode=clone:stop_duration=2" -af "apad=whole_dur=10" "$gemini_10s" -y -loglevel error || exit 1
+            echo -ne "Padding to ${max_dur}s: $gemini_file\033[K\r"
+            ffmpeg -i "$gemini_file" -vf "tpad=stop_mode=clone:stop_duration=$gemini_pad" -af "apad=whole_dur=$max_dur" "$gemini_padded" -y -loglevel error || exit 1
             
-            echo -ne "Converting to 720p: $sora_file\033[K\r"
-            ffmpeg -i "$sora_file" -vf "scale=-2:720" -c:a copy "$sora_720p" -y -loglevel error || exit 1
+            echo -ne "Scaling & padding to ${max_dur}s: $sora_file\033[K\r"
+            ffmpeg -i "$sora_file" -vf "scale=396:720,tpad=stop_mode=clone:stop_duration=$sora_pad" -af "apad=whole_dur=$max_dur" "$sora_720p" -y -loglevel error || exit 1
             
             echo -ne "Joining into: $output_file\033[K\r"
-            ffmpeg -i "$gemini_10s" -i "$sora_720p" -filter_complex "[0:v][1:v]hstack=inputs=2[v];[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];[a0][a1]amix=inputs=2:duration=longest[a]" -map "[v]" -map "[a]" -c:v libx264 -crf 18 -preset fast -c:a aac -ar 48000 "$output_file" -y -loglevel error || exit 1
+            ffmpeg -i "$gemini_padded" -i "$sora_720p" -filter_complex "[0:v][1:v]hstack=inputs=2[v];[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];[a0][a1]amix=inputs=2:duration=longest[a]" -map "[v]" -map "[a]" -c:v libx264 -crf 18 -preset fast -c:a aac -ar 48000 "$output_file" -y -loglevel error || exit 1
             
-            rm "$gemini_10s" "$sora_720p"
+            rm "$gemini_padded" "$sora_720p"
             
             echo -e "Created: $output_file\033[K"
             
